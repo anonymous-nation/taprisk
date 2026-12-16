@@ -15,8 +15,9 @@ Live site: https://taprisk.vercel.app
   estimates tap moments from where bursts of movement stop.
 - Shows movement intensity over time and a heuristic exposure score with
   practical safety tips.
-- Includes a clearly labelled demo simulation (fake pattern, not a real PIN)
-  and a downloadable PNG result card that contains the score only.
+- Steps through the video frame by frame at fixed intervals, so the same
+  video gives the same result every time, and offers a downloadable PNG
+  result card that contains the score only.
 
 ## What it deliberately does not do
 
@@ -30,12 +31,12 @@ a measurement of whether a PIN can be recovered.
 ## Tech
 
 Static site: a single `index.html` with inline CSS/JS, no backend, no API
-keys, no build step. Deployed on Vercel from this repository; pushes to
-`main` auto-deploy.
+keys, no build step. Deployed on Vercel; the Vercel project is not yet
+Git-linked, so deploys are pushed with the Vercel deployment API.
 
 ## Files
 
-- `index.html` — the whole app (UI, motion analysis, demo, share card, FAQ)
+- `index.html` — the whole app (UI, motion analysis, share card, FAQ)
 - `favicon.svg`, `og.svg` — icon and social share image
 - `robots.txt`, `sitemap.xml` — SEO basics
 - `vercel.json` — clean URLs and basic security headers

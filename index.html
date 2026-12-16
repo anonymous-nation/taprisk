@@ -160,7 +160,7 @@
     <p class="note"><strong>Your video never leaves this device.</strong> Analysis runs locally in your browser. TapRisk does not guess, read, or reveal any PIN or password — it only estimates how visible the hand movement is.</p>
     <div class="actions">
       <button class="btn-primary" id="heroUpload" type="button">Upload your video</button>
-      <button class="btn-ghost" id="heroDemo" type="button">Try the demo</button>
+      <a class="btn btn-ghost" href="#how">How it works</a>
     </div>
   </div>
 
@@ -171,8 +171,7 @@
     <div class="analyzer">
       <div class="drop" id="drop">
         <p><strong>Drop a video file here</strong> or</p>
-        <p><button class="btn-primary btn-small" id="pickBtn" type="button">Choose video</button>
-           <button class="btn-ghost btn-small" id="demoBtn" type="button">Run demo simulation</button></p>
+        <p><button class="btn-primary btn-small" id="pickBtn" type="button">Choose video</button></p>
         <p class="small">MP4, WebM or MOV from your phone. Processed locally — nothing is uploaded.</p>
         <input class="sr-only" type="file" id="fileInput" accept="video/*" aria-label="Choose a video file">
       </div>
@@ -181,24 +180,24 @@
         <div class="stage" id="stage">
           <video id="video" playsinline muted preload="metadata"></video>
           <canvas class="overlay" id="overlay"></canvas>
-          <div class="placeholder" id="placeholder">Your video will appear here with the movement overlay.<br>No video handy? Run the demo simulation.</div>
+          <div class="placeholder" id="placeholder">Your video will appear here with the movement overlay.<br>Choose a video above to start the analysis.</div>
           <div class="mode-tag" id="modeTag" hidden></div>
         </div>
         <div class="controls">
           <button class="btn-ghost btn-small" id="playBtn" type="button" disabled>Play</button>
-          <button class="btn-ghost btn-small" id="restartBtn" type="button" disabled>Restart analysis</button>
+          <button class="btn-ghost btn-small" id="restartBtn" type="button" disabled>Re-run analysis</button>
           <button class="btn-ghost btn-small" id="heatBtn" type="button" aria-pressed="true">Heatmap: on</button>
           <span class="spacer"></span>
           <button class="btn-primary btn-small" id="resultBtn" type="button" disabled>See my result</button>
         </div>
-        <p class="status" id="status" role="status">Waiting for a video or the demo.</p>
+        <p class="status" id="status" role="status">Waiting for a video. Analysis starts automatically when you choose one.</p>
       </div>
 
       <div class="grid">
         <div class="panel">
           <h3>Movement intensity over time</h3>
           <canvas class="chart" id="chart" width="640" height="110" aria-label="Chart of movement intensity over time"></canvas>
-          <p class="small" style="color:var(--muted);margin:8px 0 0">Bars show how much of the frame is moving. Amber ticks mark estimated tap moments — where a burst of movement stops, as it does when a finger lands.</p>
+          <p class="small" style="color:var(--muted);margin:8px 0 0">Bars show how much of the frame is moving, scaled to the strongest movement in this video. Amber ticks mark estimated tap moments — where a burst of movement stops, as it does when a finger lands.</p>
         </div>
         <div class="panel">
           <h3>What the video shows</h3>
@@ -241,7 +240,7 @@
     <p class="sub">Three steps, all on your device.</p>
     <div class="steps">
       <div class="step"><div class="n">1</div><h3>Add your video</h3><p>Pick a short clip of your own hand unlocking your phone. The file stays in this browser tab — it is never uploaded or saved.</p></div>
-      <div class="step"><div class="n">2</div><h3>Movement is tracked</h3><p>TapRisk compares consecutive frames to find what is moving, draws the path of that movement, builds a heatmap, and estimates tap moments from where movement bursts stop.</p></div>
+      <div class="step"><div class="n">2</div><h3>Movement is tracked</h3><p>TapRisk steps through your video frame by frame at fixed intervals, compares consecutive frames to find what is moving, draws the path of that movement, builds a heatmap, and estimates tap moments from where movement bursts stop.</p></div>
       <div class="step"><div class="n">3</div><h3>Get an exposure estimate</h3><p>You get a score for how clearly the video exposes your hand movement, plus practical steps to reduce the risk. No PIN is read or guessed at any point.</p></div>
     </div>
   </section>
@@ -323,10 +322,8 @@ function detectTaps(samples, opts){
       if (quietRun >= 2){
         var dur = s.t - burst.start;
         if (burst.peak > peakThresh && dur >= 0.1 && dur <= 1.6 && burst.points.length){
-          var tail = burst.points.slice(-3);
-          var cx = 0, cy = 0;
-          tail.forEach(function(p){ cx += p.cx; cy += p.cy; });
-          var tap = { t: s.t, x: cx / tail.length, y: cy / tail.length, peak: burst.peak };
+          var lastPoint = burst.points[burst.points.length - 1];
+          var tap = { t: s.t, x: lastPoint.cx, y: lastPoint.cy, peak: burst.peak };
           if (!taps.length || tap.t - taps[taps.length - 1].t >= minGap) taps.push(tap);
         }
         burst = null; quietRun = 0;
@@ -368,10 +365,10 @@ if (typeof document !== "undefined") (function(){
   var actx = aCanvas.getContext("2d", { willReadFrequently: true });
   var prevGray = null;
 
-  var mode = null;                      // "video" | "demo"
+  var hasVideo = false, analysing = false, analysisToken = 0;
   var samples = [], taps = [], trajectory = [];
   var heat = new Float32Array(48 * 27);
-  var showHeat = true, rafId = null, demoTimer = null, lastSampleAt = 0;
+  var showHeat = true, rafId = null;
   var objectUrl = null, result = null, analysedSeconds = 0;
 
   function setStatus(msg){ statusEl.textContent = msg; }
@@ -380,29 +377,28 @@ if (typeof document !== "undefined") (function(){
     heat = new Float32Array(48 * 27); result = null; analysedSeconds = 0;
     $("result").classList.remove("show");
     $("shareBtn").disabled = true;
-    updateStats(); drawChart(); drawOverlay(null);
+    updateStats(); drawChart(); drawOverlay();
   }
   function sizeOverlay(){
     var r = stage.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
     overlay.width = Math.max(2, Math.round(r.width * dpr));
     overlay.height = Math.max(2, Math.round(r.height * dpr));
   }
-  window.addEventListener("resize", function(){ sizeOverlay(); drawOverlay(null); drawChart(); });
+  window.addEventListener("resize", function(){ sizeOverlay(); drawOverlay(); drawChart(); });
 
   /* ----- overlay drawing ----- */
-  function drawOverlay(demoFrame){
+  function drawOverlay(){
     var W = overlay.width, H = overlay.height;
     octx.clearRect(0, 0, W, H);
-    if (demoFrame) drawDemoScene(W, H, demoFrame);
     if (showHeat){
       var gw = 48, gh = 27, max = 0, i;
       for (i = 0; i < heat.length; i++) if (heat[i] > max) max = heat[i];
       if (max > 0){
         for (var y = 0; y < gh; y++) for (var x = 0; x < gw; x++){
           var v = heat[y * gw + x] / max;
-          if (v < 0.08) continue;
-          octx.fillStyle = "rgba(217,119,6," + (0.10 + 0.38 * v).toFixed(3) + ")";
-          octx.fillRect(x / gw * W, y / gh * H, W / gw + 1, H / gh + 1);
+          if (v < 0.04) continue;
+          octx.fillStyle = "rgba(217,119,6," + (0.20 + 0.55 * v).toFixed(3) + ")";
+          octx.fillRect(x / gw * W - 1, y / gh * H - 1, W / gw + 2, H / gh + 2);
         }
       }
     }
@@ -439,9 +435,12 @@ if (typeof document !== "undefined") (function(){
       return;
     }
     var maxT = Math.max(1, samples[samples.length - 1].t);
+    var maxI = 0;
+    samples.forEach(function(s){ if (s.intensity > maxI) maxI = s.intensity; });
+    var scale = Math.max(maxI, 0.008); // normalise to this video's strongest movement
     var bw = Math.max(2, W / Math.max(60, samples.length));
     samples.forEach(function(s){
-      var h = Math.min(1, s.intensity / 0.12) * (H - 18);
+      var h = Math.max(s.intensity > 0 ? 2 : 0, Math.min(1, s.intensity / scale) * (H - 18));
       cctx.fillStyle = s.intensity > 0.006 ? "#0f766e" : "#c9d4cf";
       cctx.fillRect(s.t / maxT * (W - 8) + 4, H - 8 - h, bw, h);
     });
@@ -472,7 +471,7 @@ if (typeof document !== "undefined") (function(){
     $("statMotion").textContent = samples.length ? Math.round(st.activeRatio * 100) + "%" : "–";
     $("statSpread").textContent = samples.length ? Math.round(Math.min(1,(st.spreadX+st.spreadY)/1.4) * 100) + "%" : "–";
     $("statTime").textContent = samples.length ? st.seconds.toFixed(1) : "–";
-    $("resultBtn").disabled = samples.length < 8;
+    $("resultBtn").disabled = analysing || samples.length < 2;
   }
   function addSample(t, intensity, cx, cy){
     samples.push({ t: t, intensity: intensity, cx: cx, cy: cy });
@@ -490,35 +489,117 @@ if (typeof document !== "undefined") (function(){
     updateStats(); drawChart();
   }
 
-  /* ----- video mode ----- */
-  function sampleVideoFrame(){
-    if (video.readyState < 2 || video.videoWidth === 0) return;
+  /* ----- real video analysis: offline frame-stepping at fixed intervals ----- */
+  function sampleFrameAt(t){
+    if (video.readyState < 2 || video.videoWidth === 0) return false;
     actx.drawImage(video, 0, 0, AW, AH);
     var data;
-    try { data = actx.getImageData(0, 0, AW, AH).data; } catch(e){ return; }
+    try { data = actx.getImageData(0, 0, AW, AH).data; } catch(e){ return false; }
     var gray = new Uint8ClampedArray(AW * AH);
     for (var i = 0, j = 0; i < data.length; i += 4, j++){
       gray[j] = (data[i] * 0.299 + data[i+1] * 0.587 + data[i+2] * 0.114) | 0;
     }
     if (prevGray){
       var diff = computeFrameDiff(prevGray, gray, AW, AH, 28);
-      addSample(video.currentTime, diff.motionRatio,
+      addSample(t, diff.motionRatio,
                 diff.centroid ? diff.centroid.x : null,
                 diff.centroid ? diff.centroid.y : null);
+    } else {
+      addSample(t, 0, null, null);
     }
     prevGray = gray;
+    return true;
   }
-  function videoLoop(now){
-    if (mode !== "video") return;
-    if (!video.paused && !video.ended){
-      if (now - lastSampleAt > 80){ sampleVideoFrame(); lastSampleAt = now; }
-      drawOverlay(null);
-    }
-    rafId = requestAnimationFrame(videoLoop);
+  function seekTo(t){
+    return new Promise(function(resolve){
+      if (video.readyState >= 2 && Math.abs(video.currentTime - t) < 0.01){ resolve(true); return; }
+      var done = false;
+      function finish(ok){
+        if (done) return; done = true;
+        video.removeEventListener("seeked", onSeeked);
+        resolve(ok);
+      }
+      function onSeeked(){ finish(true); }
+      video.addEventListener("seeked", onSeeked);
+      try { video.currentTime = t; } catch(e){ finish(false); return; }
+      setTimeout(function(){ finish(video.readyState >= 2); }, 1800);
+    });
+  }
+  function playbackLoop(){
+    if (!hasVideo) return;
+    if (!video.paused && !video.ended) drawOverlay();
+    rafId = requestAnimationFrame(playbackLoop);
   }
   function stopLoops(){
     if (rafId) cancelAnimationFrame(rafId); rafId = null;
-    if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+    analysisToken++; analysing = false;
+  }
+  function setControlsEnabled(enabled){
+    $("playBtn").disabled = !enabled;
+    $("restartBtn").disabled = !enabled;
+  }
+  async function analyseVideo(){
+    if (!hasVideo) return;
+    var token = ++analysisToken;
+    analysing = true;
+    resetAnalysis();
+    video.pause();
+    setControlsEnabled(false);
+    $("resultBtn").disabled = true;
+    var duration = video.duration;
+    if (!isFinite(duration) || duration <= 0){
+      // Some WebM files report no duration until played through; fall back to
+      // sampling while it plays once, and say so plainly.
+      setStatus("This file does not report its length, so TapRisk will analyse it while it plays once. Keep this tab in front.");
+      analysing = false;
+      setControlsEnabled(true);
+      var lastAt = -1;
+      video.currentTime = 0;
+      await video.play().catch(function(){});
+      (function step(){
+        if (token !== analysisToken) return;
+        if (!video.paused && !video.ended && video.currentTime - lastAt >= 0.12){
+          lastAt = video.currentTime;
+          sampleFrameAt(video.currentTime);
+          drawOverlay();
+        }
+        if (video.ended){
+          setStatus("Analysis complete. Here is your exposure estimate.");
+          if (samples.length >= 2) showResult();
+          return;
+        }
+        requestAnimationFrame(step);
+      })();
+      return;
+    }
+    var cap = Math.min(duration, 60);
+    var step = Math.min(0.12, Math.max(0.03, cap / 12));
+    if (cap / step > 600) step = cap / 600;
+    var total = Math.max(2, Math.floor(cap / step) + 1);
+    var failures = 0;
+    setStatus("Analysing your video locally, frame by frame… 0%");
+    for (var i = 0; i < total; i++){
+      if (token !== analysisToken) return; // superseded by a newer video / reset
+      var t = Math.min(i * step, Math.max(0, cap - 0.04));
+      var ok = await seekTo(t);
+      if (token !== analysisToken) return;
+      if (!ok || !sampleFrameAt(t)) failures++;
+      if (i % 4 === 0 || i === total - 1){
+        setStatus("Analysing your video locally, frame by frame… " + Math.round((i + 1) / total * 100) + "%");
+        drawOverlay();
+      }
+    }
+    analysing = false;
+    setControlsEnabled(true);
+    await seekTo(0);
+    drawOverlay();
+    if (failures > total / 2){
+      setStatus("TapRisk could not read most frames from this file. Try an MP4 recorded on your phone, then choose it again.");
+      return;
+    }
+    setStatus("Analysis complete" + (duration > 60 ? " (first 60 seconds analysed)" : "") +
+              ". Press Play to watch the overlay, or see your result below.");
+    showResult();
   }
   function loadVideoFile(file){
     if (!file) return;
@@ -526,109 +607,40 @@ if (typeof document !== "undefined") (function(){
       setStatus("That file does not look like a video. Please choose an MP4, WebM or MOV file.");
       return;
     }
-    stopLoops(); mode = "video"; resetAnalysis();
+    stopLoops(); hasVideo = true; resetAnalysis();
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = URL.createObjectURL(file);
     video.src = objectUrl; video.hidden = false;
     placeholder.hidden = true;
     modeTag.hidden = false; modeTag.textContent = "Your video — analysed locally";
-    $("playBtn").disabled = false; $("restartBtn").disabled = false;
-    setStatus("Loaded “" + file.name + "”. Press Play — analysis runs while it plays. The file stays on this device.");
+    setControlsEnabled(false);
+    setStatus("Loaded \u201c" + file.name + "\u201d. Analysing locally — the file stays on this device.");
     video.addEventListener("loadedmetadata", function onMeta(){
       video.removeEventListener("loadedmetadata", onMeta);
       var ar = video.videoWidth / Math.max(1, video.videoHeight);
       stage.style.aspectRatio = ar.toFixed(4);
       stage.style.maxWidth = ar < 1 ? "min(100%, 420px)" : "100%";
-      sizeOverlay(); drawOverlay(null);
+      sizeOverlay(); drawOverlay();
+      analyseVideo();
     });
-    video.play().catch(function(){ /* user can press Play */ });
-    rafId = requestAnimationFrame(videoLoop);
-  }
-
-  /* ----- demo mode: simulated fingertip over a phone outline ----- */
-  var demoPath = [ {x:.40,y:.38}, {x:.60,y:.38}, {x:.50,y:.55}, {x:.60,y:.72} ]; // fake pattern positions, not digits
-  function drawDemoScene(W, H, f){
-    octx.fillStyle = "#16211e"; octx.fillRect(0, 0, W, H);
-    var pw = Math.min(W * 0.34, H * 0.52), ph = pw * 2.05;
-    var px = (W - pw) / 2, py = (H - ph) / 2;
-    octx.strokeStyle = "#3f5a54"; octx.lineWidth = Math.max(2, W/400);
-    octx.beginPath();
-    if (octx.roundRect) octx.roundRect(px, py, pw, ph, pw * 0.09); else octx.rect(px, py, pw, ph);
-    octx.stroke();
-    octx.fillStyle = "#0d1513"; octx.fill();
-    // blank keypad dots (no digits — this is a simulation, not a PIN)
-    for (var r = 0; r < 4; r++) for (var c = 0; c < 3; c++){
-      var dx = px + pw * (0.28 + c * 0.22), dy = py + ph * (0.30 + r * 0.17);
-      octx.beginPath(); octx.arc(dx, dy, pw * 0.045, 0, 7);
-      octx.fillStyle = "#28423c"; octx.fill();
-    }
-    octx.fillStyle = "#9fb3ae"; octx.font = "600 " + Math.round(H * 0.035) + "px system-ui,sans-serif";
-    octx.textAlign = "center";
-    octx.fillText("SIMULATION — fake pattern, not a real PIN", W / 2, H * 0.07);
-    if (f && f.finger){
-      var fx = f.finger.x * W, fy = f.finger.y * H;
-      octx.beginPath(); octx.arc(fx, fy, Math.max(14, W / 34), 0, 7);
-      octx.fillStyle = "rgba(245,197,145,0.95)"; octx.fill();
-      octx.strokeStyle = "rgba(120,72,20,0.6)"; octx.lineWidth = 2; octx.stroke();
-      if (f.press > 0){
-        octx.beginPath(); octx.arc(fx, fy, Math.max(14, W / 34) * (1 + f.press * 1.6), 0, 7);
-        octx.strokeStyle = "rgba(245,158,11," + (0.85 * (1 - f.press)).toFixed(3) + ")";
-        octx.lineWidth = 3; octx.stroke();
-      }
-    }
-  }
-  function runDemo(){
-    stopLoops(); mode = "demo"; resetAnalysis();
-    video.pause(); video.removeAttribute("src"); video.load(); video.hidden = true;
-    placeholder.hidden = true;
-    stage.style.aspectRatio = "16/9"; stage.style.maxWidth = "100%";
-    modeTag.hidden = false; modeTag.textContent = "Demo simulation";
-    $("playBtn").disabled = true; $("restartBtn").disabled = false;
-    sizeOverlay();
-    setStatus("Running the demo simulation — a fake tap pattern over a phone outline. Watch the trajectory, heatmap and tap markers build up.");
-    var start = performance.now(), dur = 6800, lastTick = 0;
-    demoTimer = setInterval(function(){
-      var t = (performance.now() - start) / 1000;
-      if (t >= dur / 1000){
-        clearInterval(demoTimer); demoTimer = null;
-        drawOverlay({ finger: demoPath[demoPath.length - 1], press: 0 });
-        setStatus("Demo finished. This is what the analysis looks like — now try it with a video of your own hand.");
-        showResult(true);
-        return;
-      }
-      // finger timeline: move (0.9s) then press-pause (0.55s), per point, after 0.6s lead-in
-      var lt = t - 0.6, seg = 1.45, finger = demoPath[0], press = 0, moving = false;
-      if (lt >= 0){
-        var idx = Math.min(demoPath.length - 1, Math.floor(lt / seg));
-        var within = lt - idx * seg;
-        var from = idx === 0 ? { x: .5, y: .88 } : demoPath[idx - 1];
-        var to = demoPath[idx];
-        if (within < 0.9){
-          var k = within / 0.9; k = k * k * (3 - 2 * k);
-          finger = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k };
-          moving = true;
-        } else { finger = to; press = Math.min(1, (within - 0.9) / 0.55); }
-      } else { finger = { x: .5, y: .88 }; }
-      if (t - lastTick > 0.08){
-        lastTick = t;
-        var intensity = moving ? 0.055 + 0.008 * Math.sin(t * 9) : 0.0015; // deterministic: same demo result every run
-        addSample(t, intensity, finger.x, finger.y);
-      }
-      drawOverlay({ finger: finger, press: press });
-    }, 33);
+    video.addEventListener("error", function onErr(){
+      video.removeEventListener("error", onErr);
+      setStatus("This browser could not open that video file. Try an MP4 recorded on your phone.");
+    });
+    if (!rafId) rafId = requestAnimationFrame(playbackLoop);
   }
 
   /* ----- result + share card ----- */
-  function showResult(fromDemo){
+  function showResult(){
     var st = currentStats();
     result = computeRiskScore(st);
-    result.stats = st; result.demo = !!fromDemo || mode === "demo";
+    result.stats = st;
     $("scoreNum").textContent = result.inconclusive ? "–" : String(result.score);
     var bandEl = $("band");
     bandEl.className = "band " + result.band;
     bandEl.textContent = result.inconclusive ? "Not enough movement detected"
       : result.band === "low" ? "Low exposure" : result.band === "moderate" ? "Moderate exposure" : "High exposure";
-    $("bandText").textContent = result.demo ? "Demo simulation result" : "From your video, analysed on this device";
+    $("bandText").textContent = "From your video, analysed on this device";
     $("meterFill").style.width = (result.inconclusive ? 4 : result.score) + "%";
     $("meterFill").style.background = result.band === "low" ? "#0f766e" : result.band === "moderate" ? "#d97706" : "#b42318";
     $("resultText").textContent = result.inconclusive
@@ -654,7 +666,7 @@ if (typeof document !== "undefined") (function(){
     x.fillStyle = "#ffffff"; x.font = "800 190px system-ui,sans-serif";
     x.fillText(String(result.score), 76, 430);
     x.font = "600 40px system-ui,sans-serif"; x.fillStyle = "#cfe6e2";
-    x.fillText("/ 100 exposure estimate" + (result.demo ? " (demo)" : ""), 80, 492);
+    x.fillText("/ 100 exposure estimate", 80, 492);
     x.font = "500 30px system-ui,sans-serif";
     x.fillText("Checked locally in my browser. My video was never uploaded,", 80, 552);
     x.fillText("and no PIN was guessed. Check yours: taprisk.vercel.app", 80, 592);
@@ -671,11 +683,6 @@ if (typeof document !== "undefined") (function(){
     document.getElementById("analyzer").scrollIntoView({ behavior: "smooth" });
     fileInput.click();
   });
-  $("heroDemo").addEventListener("click", function(){
-    document.getElementById("analyzer").scrollIntoView({ behavior: "smooth" });
-    runDemo();
-  });
-  $("demoBtn").addEventListener("click", runDemo);
   fileInput.addEventListener("change", function(){ loadVideoFile(fileInput.files[0]); fileInput.value = ""; });
   var drop = $("drop");
   ["dragenter","dragover"].forEach(function(ev){ drop.addEventListener(ev, function(e){ e.preventDefault(); drop.classList.add("drag"); }); });
@@ -685,35 +692,32 @@ if (typeof document !== "undefined") (function(){
     if (f) loadVideoFile(f);
   });
   $("playBtn").addEventListener("click", function(){
-    if (mode !== "video") return;
-    if (video.paused){ video.play(); } else { video.pause(); }
+    if (!hasVideo || analysing) return;
+    if (video.paused){ if (video.ended) video.currentTime = 0; video.play(); } else { video.pause(); }
   });
-  video.addEventListener("play", function(){ $("playBtn").textContent = "Pause"; setStatus("Playing and analysing movement locally…"); });
+  video.addEventListener("play", function(){ $("playBtn").textContent = "Pause"; });
   video.addEventListener("pause", function(){ $("playBtn").textContent = "Play"; });
-  video.addEventListener("ended", function(){
-    $("playBtn").textContent = "Play";
-    setStatus("Video finished. Here is your exposure estimate.");
-    if (samples.length >= 8) showResult(false);
-  });
+  video.addEventListener("ended", function(){ $("playBtn").textContent = "Play"; });
   $("restartBtn").addEventListener("click", function(){
-    if (mode === "demo"){ runDemo(); return; }
-    if (mode === "video"){ resetAnalysis(); video.currentTime = 0; video.play(); setStatus("Restarted — analysing from the beginning."); }
+    if (hasVideo && !analysing) analyseVideo();
   });
   $("heatBtn").addEventListener("click", function(){
     showHeat = !showHeat;
     this.textContent = "Heatmap: " + (showHeat ? "on" : "off");
     this.setAttribute("aria-pressed", String(showHeat));
-    drawOverlay(mode === "demo" ? { finger: demoPath[demoPath.length-1], press: 0 } : null);
+    drawOverlay();
   });
-  $("resultBtn").addEventListener("click", function(){ showResult(false); });
+  $("resultBtn").addEventListener("click", function(){ showResult(); });
   $("shareBtn").addEventListener("click", downloadShareCard);
   $("againBtn").addEventListener("click", function(){
-    stopLoops(); mode = null; resetAnalysis();
-    video.pause(); video.hidden = false; placeholder.hidden = false; modeTag.hidden = true;
+    stopLoops(); hasVideo = false; resetAnalysis();
+    video.pause(); video.removeAttribute("src"); video.load();
+    if (objectUrl) { URL.revokeObjectURL(objectUrl); objectUrl = null; }
+    video.hidden = false; placeholder.hidden = false; modeTag.hidden = true;
     stage.style.aspectRatio = "16/9"; stage.style.maxWidth = "100%";
     $("playBtn").disabled = true; $("restartBtn").disabled = true;
-    sizeOverlay(); drawOverlay(null);
-    setStatus("Waiting for a video or the demo.");
+    sizeOverlay(); drawOverlay();
+    setStatus("Waiting for a video. Analysis starts automatically when you choose one.");
     document.getElementById("analyzer").scrollIntoView({ behavior: "smooth" });
   });
 
