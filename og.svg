@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <rect width="1200" height="630" fill="#0b3b39"/>
+  <circle cx="110" cy="118" r="17" fill="#f59e0b"/>
+  <circle cx="110" cy="118" r="38" fill="none" stroke="#5eead4" stroke-width="7"/>
+  <circle cx="110" cy="118" r="60" fill="none" stroke="#ffffff" stroke-opacity="0.4" stroke-width="7"/>
+  <text x="205" y="140" font-family="system-ui, sans-serif" font-size="64" font-weight="800" fill="#ffffff">TapRisk</text>
+  <text x="90" y="300" font-family="system-ui, sans-serif" font-size="72" font-weight="800" fill="#ffffff">Can your hands</text>
+  <text x="90" y="392" font-family="system-ui, sans-serif" font-size="72" font-weight="800" fill="#ffffff">give away your PIN?</text>
+  <text x="92" y="478" font-family="system-ui, sans-serif" font-size="34" fill="#cfe6e2">Check how much movement an unlock video exposes.</text>
+  <text x="92" y="530" font-family="system-ui, sans-serif" font-size="34" fill="#cfe6e2">Analysed locally in your browser. Never uploaded.</text>
+  <text x="92" y="582" font-family="system-ui, sans-serif" font-size="30" font-weight="700" fill="#f59e0b">taprisk.vercel.app</text>
+</svg>
