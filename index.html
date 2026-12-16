@@ -377,6 +377,7 @@ if (typeof document !== "undefined") (function(){
     heat = new Float32Array(48 * 27); result = null; analysedSeconds = 0;
     $("result").classList.remove("show");
     $("shareBtn").disabled = true;
+    $("resultBtn").disabled = true;
     updateStats(); drawChart(); drawOverlay();
   }
   function sizeOverlay(){
@@ -394,12 +395,25 @@ if (typeof document !== "undefined") (function(){
       var gw = 48, gh = 27, max = 0, i;
       for (i = 0; i < heat.length; i++) if (heat[i] > max) max = heat[i];
       if (max > 0){
+        // Real heatmap look: soft radial blobs, teal (low) -> amber -> red (hot),
+        // additively blended so overlapping movement glows hotter.
+        octx.save();
+        octx.globalCompositeOperation = "screen";
+        var cell = Math.max(W / gw, H / gh);
         for (var y = 0; y < gh; y++) for (var x = 0; x < gw; x++){
-          var v = heat[y * gw + x] / max;
-          if (v < 0.04) continue;
-          octx.fillStyle = "rgba(217,119,6," + (0.20 + 0.55 * v).toFixed(3) + ")";
-          octx.fillRect(x / gw * W - 1, y / gh * H - 1, W / gw + 2, H / gh + 2);
+          var v = Math.pow(heat[y * gw + x] / max, 0.55); // lift low values so the map reads
+          if (v < 0.05) continue;
+          var cx = (x + 0.5) / gw * W, cy = (y + 0.5) / gh * H;
+          var rad = cell * (1.6 + 2.4 * v);
+          var rgb = v < 0.4 ? "45,212,191" : v < 0.72 ? "245,158,11" : "239,68,68";
+          var g = octx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+          g.addColorStop(0, "rgba(" + rgb + "," + (0.30 + 0.55 * v).toFixed(3) + ")");
+          g.addColorStop(0.55, "rgba(" + rgb + "," + (0.16 + 0.30 * v).toFixed(3) + ")");
+          g.addColorStop(1, "rgba(" + rgb + ",0)");
+          octx.fillStyle = g;
+          octx.beginPath(); octx.arc(cx, cy, rad, 0, 7); octx.fill();
         }
+        octx.restore();
       }
     }
     if (trajectory.length > 1){
@@ -414,14 +428,38 @@ if (typeof document !== "undefined") (function(){
       octx.beginPath(); octx.arc(last.x * W, last.y * H, Math.max(4, W / 160), 0, 7);
       octx.fillStyle = "#2dd4bf"; octx.fill();
     }
+    // Tap markers: dot stays at the true position; the numbered label is
+    // nudged in a small spiral when it would overlap an earlier label,
+    // with a leader line back to its dot.
+    var labelPos = [];
     taps.forEach(function(tap, idx){
       var px = tap.x * W, py = tap.y * H, r = Math.max(11, W / 46);
-      octx.beginPath(); octx.arc(px, py, r, 0, 7);
+      var lx = px, ly = py, tries = 0;
+      function clashes(x, y){
+        return labelPos.some(function(p){
+          var dx = p.x - x, dy = p.y - y;
+          return dx * dx + dy * dy < Math.pow(r * 2.15, 2);
+        });
+      }
+      while (clashes(lx, ly) && tries < 12){
+        tries++;
+        var ang = tries * 2.4, dist = r * (1.5 + 0.55 * tries);
+        lx = Math.min(W - r, Math.max(r, px + Math.cos(ang) * dist));
+        ly = Math.min(H - r, Math.max(r, py + Math.sin(ang) * dist));
+      }
+      labelPos.push({ x: lx, y: ly });
+      if (lx !== px || ly !== py){
+        octx.beginPath(); octx.moveTo(px, py); octx.lineTo(lx, ly);
+        octx.strokeStyle = "rgba(255,255,255,0.85)"; octx.lineWidth = 1.5; octx.stroke();
+        octx.beginPath(); octx.arc(px, py, Math.max(3, r * 0.28), 0, 7);
+        octx.fillStyle = "#fff"; octx.fill();
+      }
+      octx.beginPath(); octx.arc(lx, ly, r, 0, 7);
       octx.fillStyle = "rgba(180,35,24,0.92)"; octx.fill();
       octx.lineWidth = 2; octx.strokeStyle = "#fff"; octx.stroke();
       octx.fillStyle = "#fff"; octx.font = "700 " + Math.round(r * 1.05) + "px system-ui,sans-serif";
       octx.textAlign = "center"; octx.textBaseline = "middle";
-      octx.fillText(String(idx + 1), px, py + 1);
+      octx.fillText(String(idx + 1), lx, ly + 1);
     });
   }
 
@@ -510,19 +548,58 @@ if (typeof document !== "undefined") (function(){
     prevGray = gray;
     return true;
   }
-  function seekTo(t){
+  /* Wait until the frame at the current position has actually been presented,
+     so drawImage cannot grab a stale/not-yet-decoded frame. This (plus the
+     warm-up below) is what makes the first run match re-runs: previously
+     analysis started on loadedmetadata with no frame decoded, the first
+     seek to 0 was a no-op, and early samples could come from whatever frame
+     happened to be on screen. */
+  function waitPresented(){
     return new Promise(function(resolve){
-      if (video.readyState >= 2 && Math.abs(video.currentTime - t) < 0.01){ resolve(true); return; }
+      var done = false;
+      function finish(){ if (!done){ done = true; resolve(); } }
+      if (video.requestVideoFrameCallback){
+        try { video.requestVideoFrameCallback(function(){ finish(); }); } catch(e){}
+      }
+      requestAnimationFrame(function(){ requestAnimationFrame(finish); });
+      setTimeout(finish, 250);
+    });
+  }
+  function seekTo(t, force){
+    return new Promise(function(resolve){
+      if (!force && video.readyState >= 2 && Math.abs(video.currentTime - t) < 0.01){
+        waitPresented().then(function(){ resolve(true); });
+        return;
+      }
       var done = false;
       function finish(ok){
         if (done) return; done = true;
         video.removeEventListener("seeked", onSeeked);
-        resolve(ok);
+        if (ok) waitPresented().then(function(){ resolve(true); });
+        else resolve(false);
       }
       function onSeeked(){ finish(true); }
       video.addEventListener("seeked", onSeeked);
       try { video.currentTime = t; } catch(e){ finish(false); return; }
       setTimeout(function(){ finish(video.readyState >= 2); }, 1800);
+    });
+  }
+  /* Wait until enough of the file is decoded to seek reliably (canplaythrough,
+     falling back to canplay / a timeout so analysis never hangs). */
+  function waitReady(){
+    return new Promise(function(resolve){
+      if (video.readyState >= 3){ resolve(); return; }
+      var done = false;
+      function finish(){
+        if (done) return; done = true;
+        video.removeEventListener("canplaythrough", finish);
+        video.removeEventListener("canplay", onCanPlay);
+        resolve();
+      }
+      function onCanPlay(){ setTimeout(finish, 60); }
+      video.addEventListener("canplaythrough", finish);
+      video.addEventListener("canplay", onCanPlay);
+      setTimeout(finish, 4000);
     });
   }
   function playbackLoop(){
@@ -577,6 +654,18 @@ if (typeof document !== "undefined") (function(){
     if (cap / step > 600) step = cap / 600;
     var total = Math.max(2, Math.floor(cap / step) + 1);
     var failures = 0;
+    // Warm-up (repeatability fix): wait for decode, do a real seek away and
+    // back to exactly 0, discard anything sampled, then start the fixed grid
+    // from a clean state — identical on first upload and on re-runs.
+    setStatus("Preparing your video…");
+    await waitReady();
+    if (token !== analysisToken) return;
+    await seekTo(Math.min(0.3, cap / 2), true);
+    if (token !== analysisToken) return;
+    sampleFrameAt(video.currentTime); // discarded warm-up frame
+    await seekTo(0, true);
+    if (token !== analysisToken) return;
+    resetAnalysis();
     setStatus("Analysing your video locally, frame by frame… 0%");
     for (var i = 0; i < total; i++){
       if (token !== analysisToken) return; // superseded by a newer video / reset
@@ -591,6 +680,7 @@ if (typeof document !== "undefined") (function(){
     }
     analysing = false;
     setControlsEnabled(true);
+    updateStats(); // re-enable "See my result" (last update ran while analysing)
     await seekTo(0);
     drawOverlay();
     if (failures > total / 2){
@@ -650,6 +740,7 @@ if (typeof document !== "undefined") (function(){
         Math.round(st.activeRatio * 100) + "% of analysed frames. It is an awareness estimate only: TapRisk does not read or guess any PIN.";
     $("result").classList.add("show");
     $("shareBtn").disabled = result.inconclusive;
+    $("resultBtn").disabled = analysing || samples.length < 2;
     // No auto-scroll: keep the canvas in view; the result appears right below it.
   }
   function downloadShareCard(){
@@ -673,8 +764,9 @@ if (typeof document !== "undefined") (function(){
     var a = document.createElement("a");
     a.download = "taprisk-result.png";
     a.href = c.toDataURL("image/png");
+    setStatus("Downloading your result card (taprisk-result.png)…");
     document.body.appendChild(a); a.click(); a.remove();
-    setStatus("Result card downloaded. It shows your score only — no video frames and no PIN.");
+    setStatus("✓ Result card downloaded as taprisk-result.png. It shows your score only — no video frames and no PIN.");
   }
 
   /* ----- wiring ----- */
@@ -707,7 +799,10 @@ if (typeof document !== "undefined") (function(){
     this.setAttribute("aria-pressed", String(showHeat));
     drawOverlay();
   });
-  $("resultBtn").addEventListener("click", function(){ showResult(); });
+  $("resultBtn").addEventListener("click", function(){
+    showResult();
+    $("result").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
   $("shareBtn").addEventListener("click", downloadShareCard);
   $("againBtn").addEventListener("click", function(){
     stopLoops(); hasVideo = false; resetAnalysis();
